@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=TabForge
+GenericName=Audio to Tablature
+Comment=Turn .wav/.mp3 recordings into guitar or bass tablature (Linux Mint Edition)
+Exec=tabforge %f
+Icon=tabforge
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=audio/x-wav;audio/wav;audio/mpeg;audio/mp3;
+Keywords=guitar;bass;tab;tablature;transcription;music;
+StartupWMClass=TabForge
+X-AppImage-Version=1.0.0

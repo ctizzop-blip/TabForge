@@ -1,0 +1,4 @@
+# Installed with --no-deps: basic-pitch 0.4.0 declares a hard TensorFlow dependency on
+# Python >= 3.11, but TabForge only uses its bundled ONNX model via onnxruntime.
+# Its real runtime needs (pretty_midi, mir_eval, resampy, librosa, scipy) are in requirements.txt.
+basic-pitch==0.4.0

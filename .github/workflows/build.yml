@@ -1,0 +1,172 @@
+name: build
+
+# PyInstaller cannot cross-compile, so each platform is built on its own runner.
+# Linux builds run on ubuntu-24.04 (not ubuntu-latest) on purpose: the bundled
+# binaries must not need a newer glibc than Linux Mint 22 / Ubuntu 24.04 ship.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: System libraries for Qt (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 \
+            libfontconfig1 libdbus-1-3 libpulse0 ffmpeg
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install --no-deps -r requirements-nodeps.txt
+          pip install --no-deps -e .
+      - name: Models (for the slow Demucs end-to-end test)
+        run: python scripts/fetch_models.py
+      - name: pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+        # the slow Demucs end-to-end tests run once, on Linux
+        run: python -m pytest -q ${{ runner.os == 'Windows' && '-m "not slow"' || '' }}
+
+  build-linux:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build tools and Qt runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 \
+            libfontconfig1 libdbus-1-3 libpulse0 desktop-file-utils xvfb
+      - name: Build .deb, AppImage and portable folder
+        run: ./build_linux.sh
+      - name: Validate desktop files
+        run: |
+          desktop-file-validate packaging/linux/tabforge.desktop
+          desktop-file-validate packaging/linux/TabForge-portable.desktop
+      - name: Smoke test (installed .deb under Xvfb)
+        run: |
+          sudo apt-get install -y ./dist/tabforge_*_amd64.deb
+          xvfb-run -a tabforge --smoke-test
+          python3 - <<'PY'
+          import numpy as np, wave
+          sr = 44100; t = np.arange(2 * sr) / sr
+          y = (0.3 * np.sin(2 * np.pi * 110 * t) * np.exp(-2 * t) * 32767).astype("<i2")
+          with wave.open("/tmp/t.wav", "wb") as w:
+              w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(y.tobytes())
+          PY
+          tabforge-cli /tmp/t.wav --instrument bass --no-separation -o /tmp/t.txt
+          cat /tmp/t.txt
+      - name: Smoke test (portable launcher, forced copy + no FUSE)
+        run: |
+          cd dist/usb/TabForge-LinuxMint-v*/
+          TABFORGE_FORCE_COPY=1 TABFORGE_NO_FUSE=1 xvfb-run -a bash Launch-TabForge.sh --smoke-test
+          test -f data/settings.ini && test -f data/logs/tabforge.log
+      - name: Zip the Linux USB folder
+        run: ./build_usb_bundle.sh --out dist/TabForge-USB-Linux-part.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabforge-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabforge-usb-linux-part
+          path: dist/TabForge-USB-Linux-part.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Build exe, installer and portable folder
+        shell: pwsh
+        run: .\build_windows.ps1
+      - name: Smoke test (portable GUI starts, writes only into data\)
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist\usb -Directory | Select-Object -First 1
+          $before = (Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'TabForge|numba' }).Count
+          $p = Start-Process -FilePath "$($dir.FullName)\TabForge.exe" -ArgumentList "--smoke-test" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "GUI smoke test exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$($dir.FullName)\data\settings.ini")) { throw "settings.ini not written to data\" }
+          $after = (Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'TabForge|numba' }).Count
+          if ($after -ne $before) { throw "portable mode wrote to %APPDATA% / %LOCALAPPDATA%" }
+          Remove-Item -Recurse -Force "$($dir.FullName)\data\*" -Exclude README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabforge-windows
+          path: dist/*-Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabforge-usb-windows-part
+          path: dist/TabForge-Windows11-v*-portable.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  usb-bundle:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tabforge-usb-*-part
+          path: parts
+          merge-multiple: true
+      - name: Assemble USB_ROOT (Windows + Linux)
+        run: |
+          mkdir -p dist/usb
+          python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" parts/TabForge-USB-Linux-part.zip build/linux-part
+          linux_dir=$(ls -d build/linux-part/TabForge-LinuxMint-v*)
+          ./build_usb_bundle.sh --linux "$linux_dir" --windows parts/TabForge-Windows11-v*-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TabForge-USB-bundle
+          path: dist/TabForge-USB-v*-Windows-Linux.zip
+          compression-level: 0
+          if-no-files-found: error

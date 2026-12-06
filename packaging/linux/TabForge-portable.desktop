@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TabForge 1.0.0 (Linux Mint Edition, portable)
+Comment=Runs TabForge from this USB drive
+Exec=bash -c "d=\\"\\${0%%/*}\\"; [ -f \\"\\$d/Launch-TabForge.sh\\" ] || for c in /media/*/*/TabForge-LinuxMint-v*/ /media/*/TabForge-LinuxMint-v*/ /run/media/*/*/TabForge-LinuxMint-v*/ /mnt/*/TabForge-LinuxMint-v*/ /mnt/TabForge-LinuxMint-v*/; do [ -f \\"\\$c/Launch-TabForge.sh\\" ] && d=\\"\\$c\\" && break; done; if [ -f \\"\\$d/Launch-TabForge.sh\\" ]; then exec bash \\"\\$d/Launch-TabForge.sh\\"; fi; zenity --error --text=\\"TabForge: open a terminal in the TabForge folder and run: bash Launch-TabForge.sh\\" || notify-send TabForge \\"Open a terminal in the TabForge folder and run: bash Launch-TabForge.sh\\"" %k
+Icon=audio-x-generic
+Terminal=false
+Categories=AudioVideo;Audio;Music;

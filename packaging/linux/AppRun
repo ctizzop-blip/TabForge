@@ -1,0 +1,9 @@
+#!/bin/sh
+# AppImage entry point. "AppImage cli ..." runs the command-line tool.
+HERE="$(dirname "$(readlink -f "$0")")"
+APPDIR_LIB="$HERE/usr/lib/tabforge"
+if [ "$1" = "cli" ]; then
+    shift
+    exec "$APPDIR_LIB/tabforge-cli" "$@"
+fi
+exec "$APPDIR_LIB/TabForge" "$@"
